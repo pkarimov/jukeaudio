@@ -328,17 +328,20 @@ class JukeAudioClientV3:
                 query_params = f"?class_filter={class_filter}"
 
             async with aiohttp.ClientSession(headers=hdr) as session:
-                async with session.get(f"http://{ip_address}/api/{api_version}/inputs/info{query_params}") as response:
-                    if response.status != 200:
-                        if response.status == 401 or response.status == 403:
-                            logger.error(f"Authentication error: {response.status}")
+                # Firmware from December 2026 answers v3 inputs/info with a 500 and serves it
+                # on v4 only. Try v3 first so older firmware behaves as before, then v4.
+                status = None
+                for version in (api_version, "v4"):
+                    async with session.get(f"http://{ip_address}/api/{version}/inputs/info{query_params}") as response:
+                        status = response.status
+                        if status == 200:
+                            return await response.json()
+                        if status == 401 or status == 403:
+                            logger.error(f"Authentication error: {status}")
                             raise AuthenticationException
-                        else:
-                            logger.error(f"Error getting inputs: {response.status}")
-                            raise UnexpectedException(response.status)
-                    else:
-                        contents = await response.json()
-                        return contents
+                    logger.debug(f"inputs/info on {version} returned {status}")
+                logger.error(f"Error getting inputs: {status}")
+                raise UnexpectedException(status)
         except aiohttp.ClientError as exc:
             raise UnexpectedException from exc
         
